@@ -17,6 +17,16 @@ function setupCameraHandlers() {
     var newCompBtn = document.getElementById('newCompFromSelBtn');
     if (newCompBtn) newCompBtn.addEventListener('click', newCompFromSelection);
 
+    // Double-clicking the "Cam" label fills the width/height inputs from the
+    // active composition, so Camera Link / Import Camera match the current comp.
+    var camLabel = document.getElementById('camLabel');
+    if (camLabel) {
+        camLabel.addEventListener('dblclick', function (e) {
+            e.preventDefault();
+            fillCamSizeFromComp();
+        });
+    }
+
     document.addEventListener('click', function (e) {
         var btn = e.target.closest('#cameraCompModal [data-mode]');
         if (!btn) return;
@@ -58,6 +68,37 @@ function setupCameraHandlers() {
     // Close modal on X button click
     document.getElementById('cameraCompClose').addEventListener('click', function () {
         closeCameraModal();
+    });
+}
+
+/**
+ * Fill the Cam width/height inputs from the active composition. Triggered by
+ * double-clicking the "Cam" label (title explains it), so Camera Link and
+ * Import Camera use the current comp size without retyping it.
+ */
+function fillCamSizeFromComp() {
+    var widthInput = document.getElementById('camWidth');
+    var heightInput = document.getElementById('camHeight');
+    if (!widthInput || !heightInput) return;
+
+    updateStatus('Reading comp size...');
+    evalHost('getActiveCompInfo', [], function (result) {
+        var data = null;
+        try {
+            data = JSON.parse(result);
+        } catch (e) {
+            data = null;
+        }
+
+        if (!data || data.error || !data.width || !data.height) {
+            updateStatus('Cam: ' + ((data && data.error) || 'no active composition'));
+            return;
+        }
+
+        widthInput.value = data.width;
+        heightInput.value = data.height;
+        updateStatus('Cam size: ' + data.width + 'x' + data.height +
+            (data.name ? ' (' + data.name + ')' : ''));
     });
 }
 

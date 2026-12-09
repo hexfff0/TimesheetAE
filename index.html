@@ -62,6 +62,7 @@
                 <span class="toolbar-divider"></span>
                 <button class="btn btn-ghost" id="previewBtn">Preview</button>
                 <button class="btn btn-ghost" id="importBtn">Import</button>
+                <button class="btn btn-ghost" id="listBtn">List</button>
                 <span class="toolbar-divider"></span>
                 <div class="toggle-wrapper">
                     <input type="checkbox" id="reindexToggle">
@@ -73,7 +74,7 @@
         <div class="toolbar-section">
             <div class="control-row">
                 <div class="input-group cam-input-group">
-                    <label for="camWidth">Cam</label>
+                    <label for="camWidth" id="camLabel" title="Double-click to use the active comp size">Cam</label>
                     <input type="number" class="cam-input" id="camWidth" value="1920" min="1" max="99999">
                     <span class="cam-sep">&times;</span>
                     <input type="number" class="cam-input" id="camHeight" value="1080" min="1" max="99999">
@@ -156,7 +157,41 @@
                     <tbody id="previewTableBody"></tbody>
                 </table>
             </div>
-            <div id="previewInfo"></div>
+            <div class="preview-footer">
+                <div id="previewInfo"></div>
+                <button class="btn btn-primary" id="previewImportBtn" title="Import this sheet into the selected layers">Import</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- File List Modal -->
+    <div class="modal-overlay" id="fileListModal">
+        <div class="filelist-modal-box" role="dialog" aria-modal="true" aria-label="File List">
+            <button class="modal-close" id="fileListClose" aria-label="Close">
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                    <path d="M2 2L12 12M12 2L2 12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+                </svg>
+            </button>
+            <div class="filelist-header">
+                <div class="filelist-title" id="fileListTitle">Files</div>
+                <div class="filelist-actions">
+                    <button class="btn btn-ghost" id="fileListChangeFolderBtn" title="Choose the folder you want to list">Change Folder</button>
+                    <button class="btn btn-ghost" id="fileListRescanBtn">Rescan</button>
+                </div>
+            </div>
+            <ul class="filelist-body" id="fileListBody"></ul>
+        </div>
+    </div>
+
+    <!-- Shown while files are dragged over the panel: top 80% Import, bottom 20% Preview -->
+    <div id="dropOverlay" aria-hidden="true">
+        <div class="drop-zone drop-zone-import" id="dropZoneImport">
+            <div class="drop-zone-title">Import</div>
+            <div class="drop-zone-desc">Drop a .xdts / .csv to sync layers and import</div>
+        </div>
+        <div class="drop-zone drop-zone-preview" id="dropZonePreview">
+            <div class="drop-zone-title">Preview</div>
+            <div class="drop-zone-desc">Drop a .xdts / .csv to inspect first</div>
         </div>
     </div>
 
@@ -174,6 +209,8 @@
     <script src="js/export-import.js"></script>
     <script src="js/move.js"></script>
     <script src="js/camera.js"></script>
+    <script src="js/file-list.js"></script>
+    <script src="js/drop-file.js"></script>
     <script src="js/updater.js"></script>
     <script src="js/events.js"></script>
     <script src="js/main.js"></script>

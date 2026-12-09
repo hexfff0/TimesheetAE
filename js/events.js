@@ -19,6 +19,15 @@ function setupEventListeners() {
         if (colIndex < 0) return;
         addPreviewKeyframes(colIndex);
     });
+    document.getElementById('previewHeaderRow').addEventListener('contextmenu', function (e) {
+        var target = e.target;
+        while (target && target !== this && target.tagName !== 'TH') target = target.parentNode;
+        if (!target || target.tagName !== 'TH' || target === this.firstElementChild) return;
+        var colIndex = Array.from(this.children).indexOf(target) - 1;
+        if (colIndex < 0) return;
+        e.preventDefault();
+        copyPreviewColumnKeyframes(colIndex);
+    });
 
     // Custom Spinner Logic
     var spinnerUp = document.querySelector('.spinner-up');
@@ -55,6 +64,12 @@ function setupEventListeners() {
 
     // Camera import + Camera Link modal (live in camera.js)
     setupCameraHandlers();
+
+    // Folder scan + file list modal (live in file-list.js)
+    setupFileListHandlers();
+
+    // Drag & drop of .xdts/.csv files (live in drop-file.js)
+    setupDropFileHandlers();
 }
 
 // Shift+Arrow extension when the focused input is a cell: blur first so the
@@ -254,9 +269,22 @@ document.getElementById('previewModalClose').addEventListener('click', function 
     closePreviewModal();
 });
 
+document.getElementById('previewImportBtn').addEventListener('click', importPreviewedData);
+
 function closePreviewModal() {
     document.getElementById('previewModal').classList.remove('open');
     previewImportData = null;
+    previewSourceContent = '';
+    setPreviewImportBusy(false);
+
+    if (previewOpenedFromFileList) {
+        // Came from the List modal: return to it (same row focused) instead of
+        // dropping the user back on the toolbar.
+        previewOpenedFromFileList = false;
+        reopenFileListModal();
+        return;
+    }
+
     returnFocus(getLastFocused());
 }
 
@@ -291,6 +319,8 @@ document.addEventListener('keydown', function (e) {
             closeCameraModal();
         } else if (openModal.id === 'removeAllModal') {
             closeRemoveAllModal();
+        } else if (openModal.id === 'fileListModal') {
+            closeFileListModal();
         }
         return;
     }

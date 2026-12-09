@@ -19,6 +19,13 @@ var importedEndMarkers = {};
 var importedMaxFrame = 0;
 var previewImportData = null;
 var previewPassNumber = null; // null = no preview pass running, 1/2 = first/second
+// Raw text of the previewed sheet, so the Preview modal's Import button can
+// run the same import pipeline as the toolbar without re-reading the file.
+var previewSourceContent = '';
+var previewImportBusy = false;
+// True while the preview modal was opened from the List modal, so closing it
+// returns to the list instead of the toolbar.
+var previewOpenedFromFileList = false;
 var clickedMultiSelectCell = null;
 
 /**
@@ -98,6 +105,26 @@ function clearCellValue(col, row, layerIndex, layerName) {
     deleteKeyframe(layerIndex, layerName, row - 1);
 }
 
+/** True for the two timing-sheet formats the panel can import. */
+function isTimingSheetName(name) {
+    var lower = String(name).toLowerCase();
+    if (lower.length > 5 && lower.substring(lower.length - 5) === '.xdts') return true;
+    if (lower.length > 4 && lower.substring(lower.length - 4) === '.csv') return true;
+    return false;
+}
+
+/** Read a File/Blob as UTF-8 text (shared by the picker and drag & drop). */
+function readFileAsText(file, onContent, onError) {
+    var reader = new FileReader();
+    reader.onload = function (event) {
+        onContent(event.target.result);
+    };
+    reader.onerror = function () {
+        if (onError) onError('Could not read ' + (file && file.name ? file.name : 'file'));
+    };
+    reader.readAsText(file);
+}
+
 /**
  * Show a file-open dialog (hidden input) and hand the picked file's name and
  * decoded text to onContent. The three import paths (preview, import, camera)
@@ -110,11 +137,9 @@ function readLocalFile(accept, onContent) {
     input.onchange = function (e) {
         var file = e.target.files[0];
         if (!file) return;
-        var reader = new FileReader();
-        reader.onload = function (event) {
-            onContent(file.name, event.target.result);
-        };
-        reader.readAsText(file);
+        readFileAsText(file, function (content) {
+            onContent(file.name, content);
+        });
     };
     input.click();
 }

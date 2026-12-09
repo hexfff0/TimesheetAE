@@ -369,6 +369,17 @@ button.custom-select-trigger {
     gap: 4px;
 }
 
+/* The Cam label is interactive: double-click pulls the active comp size. */
+.cam-input-group label {
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.cam-input-group label:hover {
+    color: var(--accent-color);
+}
+
 .cam-input {
     width: 50px;
     background: var(--input-bg);
@@ -850,6 +861,12 @@ tbody tr.second-border {
     position: sticky;
     top: 0;
     z-index: 10;
+    cursor: pointer;
+}
+
+#previewTable thead th:hover {
+    background: #2a2a2a;
+    color: var(--text-primary);
 }
 
 #previewTable tbody td {
@@ -883,9 +900,264 @@ tbody tr.second-border {
     border-right-color: #2a2a2a;
 }
 
+.preview-footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    padding-top: 8px;
+}
+
 #previewInfo {
-    padding: 8px 0 0;
+    flex: 1;
+    min-width: 0;
     font-size: 11px;
+    color: var(--text-secondary);
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#previewInfo.error {
+    color: #ff6b66;
+}
+
+.preview-footer .btn {
+    flex-shrink: 0;
+}
+
+/* File List Modal */
+.filelist-modal-box {
+    position: relative;
+    background: var(--panel-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 12px 14px;
+    width: 90vw;
+    height: 85vh;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.filelist-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 28px; /* room for the absolute close button */
+    flex-shrink: 0;
+}
+
+.filelist-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: #b5b5b5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.filelist-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.filelist-actions .btn {
+    flex-shrink: 0;
+}
+
+.filelist-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+/* Nested levels are indented instead of repeating the folder path per file. */
+.file-tree-children {
+    list-style: none;
+    margin: 0;
+    padding-left: 14px;
+}
+
+.file-tree-folder.collapsed > .file-tree-children {
+    display: none;
+}
+
+.file-folder-toggle {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    padding: 4px 6px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+}
+
+.file-folder-toggle:hover {
+    background: var(--hover-bg);
+    color: var(--text-primary);
+}
+
+.file-folder-chevron {
+    flex-shrink: 0;
+    width: 6px;
+    height: 6px;
+    margin: 0 2px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg);
+    transition: transform 120ms ease;
+}
+
+.file-folder-toggle[aria-expanded="true"] .file-folder-chevron {
+    transform: rotate(45deg);
+}
+
+.file-folder-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.file-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+    border-radius: 4px;
+    min-height: 26px;
+}
+
+.file-row:hover {
+    background: var(--hover-bg);
+}
+
+.file-row-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.file-row-status {
+    flex-shrink: 0;
+    font-size: 10px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.file-row.imported .file-row-status {
+    color: #6fbf73;
+}
+
+.file-row.stale .file-row-name {
+    color: #ff6b66;
+}
+
+.file-row.importing .file-row-name {
+    color: var(--accent-color);
+}
+
+.file-row-preview,
+.file-row-import {
+    flex-shrink: 0;
+    font-size: 10.5px;
+    padding: 2px 7px;
+}
+
+.filelist-empty {
+    padding: 24px 12px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+    text-align: center;
+}
+
+.filelist-empty.error {
+    color: #ff6b66;
+}
+
+/* Drag & drop: two vertical drop zones — top 80% Import, bottom 20% Preview */
+#dropOverlay {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1005;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    background: rgba(0, 0, 0, 0.6);
+    pointer-events: none;
+}
+
+#dropOverlay.open {
+    display: flex;
+}
+
+.drop-zone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px dashed var(--border-color);
+    border-radius: 8px;
+    background: rgba(18, 18, 18, 0.92);
+    transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.drop-zone-import {
+    flex: 4 1 0;
+    border-color: rgba(12, 140, 233, 0.55);
+}
+
+.drop-zone-preview {
+    flex: 1 1 0;
+}
+
+.drop-zone.active {
+    border-color: var(--accent-color);
+    background: rgba(12, 140, 233, 0.16);
+}
+
+.drop-zone-preview.active {
+    border-color: #d6a53a;
+    background: rgba(214, 165, 58, 0.12);
+}
+
+.drop-zone-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+    letter-spacing: 0.02em;
+}
+
+.drop-zone-desc {
+    padding: 0 12px;
+    font-size: 10.5px;
     color: var(--text-secondary);
     text-align: center;
 }

@@ -2,12 +2,19 @@
  * Timesheet Extension - Keyframe Functions
  */
 
-function syncLayers() {
+/**
+ * Sync the panel with the current AE layer selection. `onDone`, when given, is
+ * called with true after the table is rebuilt, or with (false, reason) when
+ * syncing failed — so callers such as the List modal can run an import only
+ * after the selection is known and can show why it did not.
+ */
+function syncLayers(onDone) {
     updateStatus('Syncing...');
 
     evalHost('getSelectedLayersInfo', [], function (result) {
         if (!result || result === 'null' || result === 'undefined') {
             updateStatus('Error: No selection');
+            if (onDone) onDone(false, 'Error: No selection');
             return;
         }
 
@@ -16,6 +23,7 @@ function syncLayers() {
 
             if (data.error) {
                 updateStatus('Error: ' + data.error);
+                if (onDone) onDone(false, 'Error: ' + data.error);
                 return;
             }
 
@@ -23,15 +31,16 @@ function syncLayers() {
             resetCurrentData();
 
             // Load existing keyframes
-            loadExistingKeyframes();
+            loadExistingKeyframes(onDone);
 
         } catch (e) {
             updateStatus('Error: ' + e.message);
+            if (onDone) onDone(false, 'Error: ' + e.message);
         }
     });
 }
 
-function loadExistingKeyframes() {
+function loadExistingKeyframes(onDone) {
     var layersProcessed = 0;
 
     // Table + status build exactly once, after every layer has resolved (the
@@ -40,6 +49,7 @@ function loadExistingKeyframes() {
     function finishLoad() {
         buildTable();
         updateStatus(cellStatusBarText());
+        if (onDone) onDone(true);
     }
 
     compInfo.layers.forEach(function (layer, i) {

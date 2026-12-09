@@ -21,26 +21,63 @@ function parseImportFile(fileName, content) {
 
 function previewData() {
     readLocalFile('.csv,.xdts', function (fileName, content) {
-        try {
-            var parsed = parseImportFile(fileName, content);
-            if (parsed.error) {
-                updateStatus(parsed.error);
-                return;
-            }
-
-            var importObj = parsed.importObj;
-            importObj.fileName = fileName;
-            previewImportData = importObj;
-            buildPreviewTable(importObj);
-            var previewModal = document.getElementById('previewModal');
-            previewModal.classList.add('open');
-            moveFocusIn(previewModal);
-            updateStatus('Preview loaded: ' + fileName);
-
-        } catch (err) {
-            updateStatus('Error: ' + err.message);
-        }
+        previewFromContent(fileName, content);
     });
+}
+
+/**
+ * Preview a file whose text is already loaded (shared by the file picker and
+ * the List modal). `fileName` is only used for display/comp naming.
+ *
+ * When `openedFromFileList` is true the list modal is hidden just before the
+ * preview opens (it sits later in the DOM and would cover it) and
+ * closePreviewModal in events.js reopens it. Returns null when the preview
+ * opened, or a message when parsing failed (the list shows it inline, since
+ * its overlay covers the status bar).
+ */
+function previewFromContent(fileName, content, openedFromFileList) {
+    try {
+        var parsed = parseImportFile(fileName, content);
+        if (parsed.error) {
+            updateStatus(parsed.error);
+            return parsed.error;
+        }
+
+        var importObj = parsed.importObj;
+        importObj.fileName = fileName;
+        previewImportData = importObj;
+        previewSourceContent = content;
+        buildPreviewTable(importObj);
+
+        previewOpenedFromFileList = !!openedFromFileList;
+        if (previewOpenedFromFileList) hideFileListModal();
+
+        var previewModal = document.getElementById('previewModal');
+        previewModal.classList.add('open');
+        moveFocusIn(previewModal);
+        updateStatus('Preview loaded: ' + fileName);
+        return null;
+
+    } catch (err) {
+        updateStatus('Error: ' + err.message);
+        return 'Error: ' + err.message;
+    }
+}
+
+/**
+ * Highest 1-based row the Preview table needs to render for this sheet.
+ * Shared by the table renderer and the AE keyframe copy so blank rows count.
+ */
+function previewMaxFrame(data) {
+    var maxFrame = 0;
+    Object.keys(data.data || {}).forEach(function (layerIndex) {
+        Object.keys(data.data[layerIndex]).forEach(function (frame) {
+            var f = parseInt(frame);
+            if (f > maxFrame) maxFrame = f;
+        });
+    });
+    if (maxFrame < (data.duration || 0)) maxFrame = data.duration;
+    return maxFrame;
 }
 
 function buildPreviewTable(data) {
@@ -54,22 +91,14 @@ function buildPreviewTable(data) {
 
     var numColumns = Object.keys(data.data).length;
     var layerNames = data.layerNames || [];
-
-    // Find max frame from data
-    var maxFrame = 0;
-    Object.keys(data.data).forEach(function (layerIndex) {
-        Object.keys(data.data[layerIndex]).forEach(function (frame) {
-            var f = parseInt(frame);
-            if (f > maxFrame) maxFrame = f;
-        });
-    });
-    if (maxFrame < (data.duration || 0)) maxFrame = data.duration;
+    var maxFrame = previewMaxFrame(data);
 
     // Build headers
     for (var col = 0; col < numColumns; col++) {
         var th = document.createElement('th');
-        th.textContent = layerNames[col] || columnLabel(col);
-        th.title = layerNames[col] || '';
+        var label = layerNames[col] || columnLabel(col);
+        th.textContent = label;
+        th.title = label + '\nLeft-click: apply keyframes\nRight-click: copy AE keyframe data';
         headerRow.appendChild(th);
     }
 
@@ -99,7 +128,71 @@ function buildPreviewTable(data) {
         tableBody.appendChild(tr);
     }
 
-    document.getElementById('previewInfo').textContent = 'Frames: ' + maxFrame + ' | Columns: ' + numColumns;
+    setPreviewInfo('Frames: ' + maxFrame + ' | Columns: ' + numColumns);
+}
+
+/** Status line at the bottom of the Preview modal. */
+function setPreviewInfo(message, isError) {
+    var info = document.getElementById('previewInfo');
+    if (!info) return;
+    info.textContent = message || '';
+    info.title = message || '';
+    info.classList.toggle('error', !!isError);
+}
+
+function setPreviewImportBusy(busy) {
+    previewImportBusy = !!busy;
+    var btn = document.getElementById('previewImportBtn');
+    if (btn) btn.disabled = previewImportBusy;
+}
+
+/**
+ * Import whatever is shown in the Preview modal. Mirrors toolbar Import: sync
+ * the current selection first, then run the two-pass import. Keeps the preview
+ * open (with the error) so the user can fix the selection and retry.
+ */
+function importPreviewedData() {
+    if (!previewImportData) {
+        setPreviewInfo('Error: No preview data', true);
+        return;
+    }
+    if (isImportInProgress || previewPassNumber) {
+        setPreviewInfo('Wait for the current apply to finish', true);
+        return;
+    }
+    if (!previewSourceContent) {
+        setPreviewInfo('Error: preview data is no longer available', true);
+        return;
+    }
+
+    var fileName = previewImportData.fileName || 'sheet';
+    var content = previewSourceContent;
+
+    setPreviewImportBusy(true);
+    setPreviewInfo('Syncing layers...');
+
+    syncLayers(function (ok, reason) {
+        if (!ok) {
+            setPreviewImportBusy(false);
+            setPreviewInfo(reason || 'Error: could not sync the selected layers', true);
+            return;
+        }
+
+        setPreviewInfo('Importing ' + fileName + '...');
+        importFromContent(fileName, content, function (message) {
+            setPreviewImportBusy(false);
+            if (String(message).indexOf('keyframes imported') !== -1) {
+                // Only close the preview the import started from (the user may
+                // have closed it while the two passes were running).
+                var modal = document.getElementById('previewModal');
+                if (modal && modal.classList.contains('open') && previewSourceContent === content) {
+                    closePreviewModal();
+                }
+                return;
+            }
+            setPreviewInfo(message, true);
+        });
+    });
 }
 
 function addPreviewKeyframes(colIndex) {
@@ -188,6 +281,167 @@ function addPreviewKeyframes(colIndex) {
                 });
             });
         });
+    });
+}
+
+/**
+ * Format a Time Remap value the way the Toei exposure sheet does: up to seven
+ * decimal places, trailing zeros (and a trailing dot) trimmed.
+ */
+function formatAeSeconds(value) {
+    if (!isFinite(value) || value === 0) return '0';
+    var text = Number(value).toFixed(7);
+    text = text.replace(/0+$/, '');
+    if (text.charAt(text.length - 1) === '.') text = text.slice(0, -1);
+    return text;
+}
+
+/**
+ * Build the Time Remap and Opacity key rows for one Preview column.
+ *
+ * - AE frames are 0-based, sheet rows are 1-based (row 1 -> frame 0).
+ * - 1-based cel values become seconds via (value - 1) / fps.
+ * - Missing cells are holds: the previous state carries over.
+ * - Explicit blank markers (CSV end marker / XDTS SYMBOL_NULL_CELL) hide the
+ *   layer with an opacity key of 0 until the next cell appears.
+ * - A time remap key is emitted when the cel changes and when a blank run
+ *   turns back into a visible cel (even if the seconds value is unchanged).
+ * - Opacity keys are emitted only when visibility changes.
+ */
+function collectAeRemapKeys(data, colIndex) {
+    var columnData = (data.data && data.data[String(colIndex)]) || {};
+    var blankFrames = (data.blankFrames && data.blankFrames[String(colIndex)]) || {};
+    var maxFrame = previewMaxFrame(data);
+    var fps = data.fps || 24;
+
+    // AE's first key is always at frame 0. Its value is replaced below when
+    // row 1 already contains a cel.
+    var timeRows = [{ frame: 0, seconds: 0 }];
+    var opacityRows = [{ frame: 0, percent: 0 }];
+    var prevVisible = false;
+    var prevSeconds = 0;
+
+    for (var frame = 1; frame <= maxFrame; frame++) {
+        var compFrame = frame - 1;
+        var isBlank = !!blankFrames[String(frame)];
+        var raw = isBlank ? null : columnData[String(frame)];
+        var hasCell = raw !== null && raw !== undefined && String(raw).trim() !== '';
+        var numeric = false;
+        var seconds = 0;
+
+        if (hasCell) {
+            var parsed = parseFloat(raw);
+            if (!isNaN(parsed) && isFinite(parsed)) {
+                numeric = true;
+                seconds = (parsed - 1) / fps;
+            }
+        }
+
+        if (isBlank) {
+            if (prevVisible) opacityRows.push({ frame: compFrame, percent: 0 });
+            prevVisible = false;
+            continue;
+        }
+
+        if (frame === 1) {
+            if (hasCell) {
+                opacityRows[0].percent = 100;
+                if (numeric) timeRows[0].seconds = seconds;
+            }
+        } else if (hasCell) {
+            if (!prevVisible) {
+                timeRows.push({ frame: compFrame, seconds: numeric ? seconds : prevSeconds });
+                opacityRows.push({ frame: compFrame, percent: 100 });
+            } else if (numeric && Math.abs(seconds - prevSeconds) > 1e-9) {
+                timeRows.push({ frame: compFrame, seconds: seconds });
+            }
+        }
+
+        if (hasCell) {
+            prevVisible = true;
+            if (numeric) prevSeconds = seconds;
+        }
+    }
+
+    return { timeRows: timeRows, opacityRows: opacityRows };
+}
+
+/**
+ * Serialize one Preview column to After Effects' keyframe clipboard text.
+ * Line endings are CRLF and the property header/data rows end with a tab,
+ * matching AE's own "Copy Keyframes" output.
+ */
+function buildAeKeyframeText(data, colIndex) {
+    var fps = data.fps || 24;
+    var keys = collectAeRemapKeys(data, colIndex);
+    var lines = [];
+
+    lines.push('Adobe After Effects 8.0 Keyframe Data');
+    lines.push('');
+    // The sheet format fixes the source metadata; AE only uses it to scale
+    // coordinate properties, so Time Remap/Opacity paste regardless.
+    lines.push('\tUnits Per Second\t' + fps);
+    lines.push('\tSource Width\t640');
+    lines.push('\tSource Height\t480');
+    lines.push('\tSource Pixel Aspect Ratio\t1');
+    lines.push('\tComp Pixel Aspect Ratio\t1');
+    lines.push('');
+
+    lines.push('Time Remap');
+    lines.push('\tFrame\tseconds\t');
+    keys.timeRows.forEach(function (row) {
+        lines.push('\t' + row.frame + '\t' + formatAeSeconds(row.seconds) + '\t');
+    });
+    lines.push('');
+
+    lines.push('Transform\tOpacity');
+    lines.push('\tFrame\tpercent\t');
+    keys.opacityRows.forEach(function (row) {
+        lines.push('\t' + row.frame + '\t' + row.percent + '\t');
+    });
+    lines.push('');
+
+    lines.push('End of Keyframe Data');
+    return lines.join('\r\n') + '\r\n';
+}
+
+/**
+ * Copy text as plain text through the ExtendScript host.
+ *
+ * Writing the clipboard from the panel's Chromium does not work for AE's own
+ * paste commands (Adobe-CEP/CEP-Resources#186) even though the same text pastes
+ * into Notepad. The host writes a temp file and lets PowerShell/pbcopy set the
+ * native clipboard formats, which AE accepts directly.
+ */
+function copyPlainText(text, onDone) {
+    evalHost('copyTextToClipboard', [text], function (result) {
+        onDone(result === 'OK', result);
+    });
+}
+
+/** Right-click handler for a Preview column header. */
+function copyPreviewColumnKeyframes(colIndex) {
+    var data = previewImportData;
+    if (!data || !data.data) {
+        setPreviewInfo('Error: No preview data', true);
+        return;
+    }
+    if (!data.data[String(colIndex)]) {
+        setPreviewInfo('Error: No data for column', true);
+        return;
+    }
+
+    var text = buildAeKeyframeText(data, colIndex);
+    setPreviewInfo('Copying AE keyframe data...');
+    copyPlainText(text, function (ok, result) {
+        if (!ok) {
+            setPreviewInfo(result || 'Error: Could not copy to clipboard', true);
+            return;
+        }
+        var layerNames = data.layerNames || [];
+        var name = layerNames[colIndex] || columnLabel(colIndex);
+        setPreviewInfo('Copied AE keyframe data: ' + name);
+        updateStatus('AE keyframe data copied: ' + name);
     });
 }
 
@@ -340,6 +594,7 @@ function parseCSVToTimesheet_Import(csvContent, filename) {
 
         var maxFrame = 0;
         var endMarkerPerColumn = {};
+        var blankFrames = {};
 
         function isEndMarker(value) {
             if (!value) return false;
@@ -370,6 +625,8 @@ function parseCSVToTimesheet_Import(csvContent, filename) {
                             if (!endMarkerPerColumn[String(col)]) {
                                 endMarkerPerColumn[String(col)] = frameVal;
                             }
+                            if (!blankFrames[String(col)]) blankFrames[String(col)] = {};
+                            blankFrames[String(col)][frameIdx] = true;
                             continue;
                         }
                         layersData[String(col)][frameIdx] = value;
@@ -391,7 +648,8 @@ function parseCSVToTimesheet_Import(csvContent, filename) {
             frameInterval: 6,
             keyframeType: 'hold',
             data: convertedLayersData,
-            endMarkers: endMarkerPerColumn
+            endMarkers: endMarkerPerColumn,
+            blankFrames: blankFrames
         };
     } catch (e) {
         updateStatus('Error: CSV parsing failed');
@@ -400,8 +658,14 @@ function parseCSVToTimesheet_Import(csvContent, filename) {
     }
 }
 
-function applyAllKeyframes_Import() {
-    if (!compInfo || !currentData) return;
+function applyAllKeyframes_Import(onDone) {
+    if (!compInfo || !currentData) {
+        // Defensive: never leave the two-pass state armed on a bail-out.
+        isImportInProgress = false;
+        importPassNumber = 0;
+        if (onDone) onDone('Error: Sync layers first');
+        return;
+    }
 
     var layers = compInfo.layers;
     var endMarkers = importedEndMarkers;
@@ -432,14 +696,16 @@ function applyAllKeyframes_Import() {
                 if (isImportInProgress && importPassNumber === 1) {
                     importPassNumber = 2;
                     setTimeout(function () {
-                        applyAllKeyframes_Import();
+                        applyAllKeyframes_Import(onDone);
                     }, 500);
                 } else {
                     importedEndMarkers = {};
                     importedMaxFrame = 0;
                     isImportInProgress = false;
                     importPassNumber = 0;
-                    updateStatus(totalKeyframes + ' keyframes imported (2 passes completed)');
+                    var message = totalKeyframes + ' keyframes imported (2 passes completed)';
+                    updateStatus(message);
+                    if (onDone) onDone(message);
                 }
                 syncLayers();
             });
@@ -476,6 +742,7 @@ function parseXdtsToTimesheetImport(content) {
         var tracks = cellField.tracks || [];
         var layersData = {};
         var endMarkerPerColumn = {};
+        var blankFrames = {};
 
         for (var t = 0; t < tracks.length; t++) {
             var track = tracks[t];
@@ -491,6 +758,8 @@ function parseXdtsToTimesheetImport(content) {
                 var val = String(values[0] || '').trim();
                 if (val === 'SYMBOL_NULL_CELL') {
                     endMarkerPerColumn[colKey] = frame;
+                    if (!blankFrames[colKey]) blankFrames[colKey] = {};
+                    blankFrames[colKey][String(frame)] = true;
                     continue;
                 }
                 // SYMBOL_HYPHEN is a "dot": when re-indexing is on it is turned
@@ -511,6 +780,7 @@ function parseXdtsToTimesheetImport(content) {
         return {
             data: convertedLayersData,
             endMarkers: endMarkerPerColumn,
+            blankFrames: blankFrames,
             duration: duration,
             frameInterval: 6,
             keyframeType: 'hold',
@@ -581,37 +851,64 @@ function finalizeImport(layers, firstFramePerLayer, fps, endMarkers, maxFrame, e
 }
 
 function importData() {
-    syncLayers();
-
     readLocalFile('.csv,.xdts', function (fileName, content) {
-        try {
-            var parsed = parseImportFile(fileName, content);
-            if (parsed.error) {
-                updateStatus(parsed.error);
-                return;
-            }
-            var importObj = parsed.importObj;
-
-            currentData = importObj.data;
-            importedEndMarkers = importObj.endMarkers || {};
-            importedMaxFrame = importObj.duration || 0;
-            isImportInProgress = true;
-            importPassNumber = 1;  // Start with pass 1
-
-            document.getElementById('frameInterval').value = importObj.frameInterval || 6;
-
-            if (compInfo) {
-                buildTable();
-
-                // Start pass 1 (pass 2 will be triggered automatically)
-                applyAllKeyframes_Import();
-            } else {
-                updateStatus('Loaded. Sync to apply.');
-            }
-
-        } catch (err) {
-            updateStatus('Error: ' + err.message);
-            isImportInProgress = false;
-        }
+        // Sync only after the file is in hand: syncLayers is async, and firing
+        // it before the picker could let the import run before compInfo is
+        // ready. Sequencing through the callback removes that race entirely.
+        syncLayers(function (ok) {
+            // syncLayers already wrote the reason (no selection / no comp) to
+            // the status bar, so just stop here.
+            if (!ok) return;
+            importFromContent(fileName, content);
+        });
     });
+}
+
+/**
+ * Import a file whose text is already loaded (shared by the file picker and
+ * the List modal). `onDone`, when given, receives the user-facing result
+ * message once the two-pass import finishes, so the List modal can report
+ * progress while it covers the status bar.
+ */
+function importFromContent(fileName, content, onDone) {
+    try {
+        var parsed = parseImportFile(fileName, content);
+        if (parsed.error) {
+            updateStatus(parsed.error);
+            if (onDone) onDone(parsed.error);
+            return;
+        }
+
+        // Import needs a synced selection; without it nothing can be applied.
+        // Bail out *before* touching isImportInProgress so a failed attempt
+        // cannot leave the two-pass state stuck (which used to block every
+        // later import until a normal Import reset it).
+        if (!compInfo || !currentData) {
+            var syncError = 'Error: Sync layers first';
+            updateStatus(syncError);
+            if (onDone) onDone(syncError);
+            return;
+        }
+
+        var importObj = parsed.importObj;
+
+        currentData = importObj.data;
+        importedEndMarkers = importObj.endMarkers || {};
+        importedMaxFrame = importObj.duration || 0;
+        isImportInProgress = true;
+        importPassNumber = 1;  // Start with pass 1
+
+        document.getElementById('frameInterval').value = importObj.frameInterval || 6;
+
+        buildTable();
+
+        // Start pass 1 (pass 2 will be triggered automatically)
+        applyAllKeyframes_Import(onDone);
+
+    } catch (err) {
+        updateStatus('Error: ' + err.message);
+        isImportInProgress = false;
+        importPassNumber = 0;
+        if (onDone) onDone('Error: ' + err.message);
+    }
 }

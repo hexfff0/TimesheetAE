@@ -97,6 +97,95 @@ function setKeyframeInterpolation(prop, keyIndex, keyframeType) {
     }
 }
 
+/**
+ * Copy plain text to the system clipboard from the host process.
+ *
+ * After Effects ignores clipboard text written by a CEP panel's Chromium
+ * (Adobe-CEP/CEP-Resources#186): the text is on the clipboard and pastes into
+ * Notepad, but AE's own paste commands do not see it. Writing the payload to a
+ * temp file and letting a native tool put it on the clipboard produces the
+ * normal UnicodeText/Text formats, which AE accepts. The payload is pure ASCII,
+ * so writing it in binary mode keeps tabs, CR and LF bytes exact.
+ *
+ * @param {string} text  keyframe payload to copy
+ * @return {string} "OK" on success, otherwise "Error: ..."
+ */
+function copyTextToClipboard(text) {
+    var tmpPath = "";
+    var statusPath = "";
+    try {
+        var stamp = new Date().getTime() + "_" + Math.floor(Math.random() * 1000000);
+        tmpPath = Folder.temp.fsName + "/TimesheetClipboard_" + stamp + ".txt";
+        statusPath = tmpPath + ".status";
+
+        var payloadFile = new File(tmpPath);
+        payloadFile.encoding = "BINARY";
+        if (!payloadFile.open("w")) {
+            return "Error: Cannot write clipboard temp file";
+        }
+        payloadFile.write(String(text));
+        payloadFile.close();
+
+        var sq = String.fromCharCode(39);
+        if ($.os.indexOf("Windows") !== -1) {
+            // Build quotes via fromCharCode so the generated HOST_FUNCS
+            // template literal (which decodes backslash escapes) cannot corrupt
+            // the script. Single-quote the paths so spaces do not split the
+            // PowerShell -Command value; PowerShell escapes ' by doubling it.
+            //
+            // Do not trust system.callSystem's stdout for success: on some AE
+            // builds it comes back empty even though PowerShell ran. Instead
+            // PowerShell reads the clipboard back and writes an explicit status
+            // file, which the host can read deterministically.
+            var quotedPath = tmpPath.replace(/'/g, sq + sq);
+            var quotedStatus = statusPath.replace(/'/g, sq + sq);
+            var cmd = 'cmd.exe /c powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command ' +
+                '"$t = [System.IO.File]::ReadAllText(' + sq + quotedPath + sq + ', [System.Text.Encoding]::ASCII); ' +
+                'Set-Clipboard -Value $t; ' +
+                '$r = Get-Clipboard -Raw; ' +
+                'if ($r -ceq $t) { [System.IO.File]::WriteAllText(' + sq + quotedStatus + sq + ', ' + sq + 'OK' + sq + ', [System.Text.Encoding]::ASCII) } ' +
+                'else { [System.IO.File]::WriteAllText(' + sq + quotedStatus + sq + ', ' + sq + 'ERROR' + sq + ', [System.Text.Encoding]::ASCII) }"';
+            var result = system.callSystem(cmd);
+
+            var status = "";
+            var statusFile = new File(statusPath);
+            if (statusFile.exists) {
+                statusFile.encoding = "ASCII";
+                if (statusFile.open("r")) {
+                    status = String(statusFile.read());
+                    statusFile.close();
+                }
+                statusFile.remove();
+            }
+            if (status !== "OK") {
+                var detail = status ? " (" + status + ")" : "";
+                var raw = String(result);
+                if (raw.length > 160) raw = raw.substring(0, 160);
+                return "Error: Clipboard command failed" + detail +
+                    (raw ? " [result: " + raw + "]" : "");
+            }
+        } else {
+            // macOS: pbcopy reads the exact bytes from the temp file.
+            var backslash = String.fromCharCode(92);
+            var escapedPath = tmpPath.split(sq).join(sq + backslash + sq + sq);
+            system.callSystem("cat '" + escapedPath + "' | pbcopy");
+        }
+
+        return "OK";
+    } catch (e) {
+        return "Error: " + e.toString();
+    } finally {
+        if (tmpPath) {
+            var tmpFile = new File(tmpPath);
+            if (tmpFile.exists) tmpFile.remove();
+        }
+        if (statusPath) {
+            var statusTmp = new File(statusPath);
+            if (statusTmp.exists) statusTmp.remove();
+        }
+    }
+}
+
 // Get information about selected layers
 function getSelectedLayersInfo() {
     try {
@@ -143,6 +232,30 @@ function getSelectedLayersInfo() {
 
         return JSON.stringify(result);
 
+    } catch (e) {
+        return JSON.stringify({ error: e.toString() });
+    }
+}
+
+/**
+ * Active comp timing/size metadata without requiring a layer selection.
+ * Used by the Cam fields: double-clicking the Cam label fills the camera
+ * width/height from the current composition.
+ */
+function getActiveCompInfo() {
+    try {
+        var comp = activeComp();
+        if (!comp) {
+            return JSON.stringify({ error: "No active composition" });
+        }
+
+        return JSON.stringify({
+            name: comp.name,
+            fps: comp.frameRate,
+            width: comp.width,
+            height: comp.height,
+            pixelAspect: comp.pixelAspect
+        });
     } catch (e) {
         return JSON.stringify({ error: e.toString() });
     }
@@ -518,6 +631,33 @@ function trimLayerDuration(layerIndex, layerName, endFrame, maxFrame, fps) {
     } catch (e) {
         app.endUndoGroup();
         return "Error: " + e.toString();
+    }
+}
+
+/**
+ * Remove Time Remap from every selected layer (disables Time Remapping, which
+ * deletes its keyframes). No dialog — the panel shows its own confirmation.
+ * @return {string} "true" on success, "Error: ..." otherwise.
+ */
+function removeAllTimeRemap() {
+    var comp = activeComp();
+    if (!comp) return "Error: No active composition";
+
+    var selectedLayers = comp.selectedLayers;
+    if (selectedLayers.length === 0) return "Error: No layers selected";
+
+    app.beginUndoGroup("Remove All Time Remap");
+    try {
+        for (var i = 0; i < selectedLayers.length; i++) {
+            if (selectedLayers[i].canSetTimeRemapEnabled) {
+                selectedLayers[i].timeRemapEnabled = false;
+            }
+        }
+        app.endUndoGroup();
+        return "true";
+    } catch (e) {
+        app.endUndoGroup();
+        return e.toString();
     }
 }
 
@@ -1063,5 +1203,118 @@ function cleanupStagedUpdate(installRoot) {
         return "true";
     } catch (e) {
         return "Error: " + e.toString();
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * File List (folder scan used by the panel's "List" modal)
+ *
+ * The panel cannot enumerate a folder through the <input type=file> path used
+ * by Preview/Import (it only yields the picked file, never a folder path), so
+ * scanning + reading live here. Results are JSON *strings* (the panel parses
+ * them), matching the other structured host functions.
+ * ---------------------------------------------------------------------- */
+
+/**
+ * True for the two timing-sheet formats the panel can import (case-insensitive).
+ */
+function isTimingSheetFile(name) {
+    var lower = String(name).toLowerCase();
+    if (lower.length > 5 && lower.substring(lower.length - 5) === ".xdts") return true;
+    if (lower.length > 4 && lower.substring(lower.length - 4) === ".csv") return true;
+    return false;
+}
+
+/**
+ * Recursively scan rootPath for .xdts / .csv files.
+ *
+ * Returns JSON:
+ *   { folder, files: [{ name, path, rel, size, modified }], truncated }
+ * or { error } when the folder cannot be resolved.
+ *
+ * Caps: depth 8 and 500 files so a huge tree cannot hang AE's UI thread.
+ * Dot-folders are skipped (version-control/OS noise).
+ */
+function scanSheetFolder(rootPath) {
+    var maxDepth = 8;
+    var maxFiles = 500;
+    var files = [];
+    var truncated = false;
+
+    function walk(folder, relPrefix, depth) {
+        var entries = folder.getFiles();
+        if (!entries) return;
+        for (var i = 0; i < entries.length; i++) {
+            var entry = entries[i];
+            if (entry instanceof Folder) {
+                if (depth >= maxDepth) continue;
+                var childName = String(entry.name);
+                if (childName.charAt(0) === ".") continue;
+                walk(entry, relPrefix + childName + "/", depth + 1);
+                if (truncated) return;
+            } else if (entry instanceof File) {
+                if (!isTimingSheetFile(entry.name)) continue;
+                files.push({
+                    name: String(entry.name),
+                    path: String(entry.fsName),
+                    rel: relPrefix + String(entry.name),
+                    size: entry.length,
+                    modified: entry.modified ? entry.modified.getTime() : 0
+                });
+                if (files.length >= maxFiles) {
+                    truncated = true;
+                    return;
+                }
+            }
+        }
+    }
+
+    try {
+        var root = new Folder(String(rootPath));
+        if (!rootPath || !root.exists) {
+            return JSON.stringify({ error: "Folder not found" });
+        }
+
+        walk(root, "", 0);
+
+        // Newest first, then path, so freshly exported sheets sit on top.
+        files.sort(function (a, b) {
+            if (b.modified !== a.modified) return b.modified - a.modified;
+            if (a.rel < b.rel) return -1;
+            if (a.rel > b.rel) return 1;
+            return 0;
+        });
+
+        return JSON.stringify({
+            folder: String(root.fsName),
+            files: files,
+            truncated: truncated
+        });
+    } catch (e) {
+        return JSON.stringify({ error: e.toString() });
+    }
+}
+
+/**
+ * Read one timing-sheet file as UTF-8 text for Preview/Import.
+ * Returns JSON { ok: true, content } or { ok: false, error } — a JSON envelope
+ * (rather than the raw text) so a file whose content happens to start with
+ * "Error:" can never be mistaken for a failed read.
+ */
+function readSheetFileText(filePath) {
+    try {
+        var f = new File(String(filePath));
+        if (!f.exists) {
+            return JSON.stringify({ ok: false, error: "File not found - " + String(filePath) });
+        }
+        f.encoding = "UTF-8";
+        if (!f.open("r")) {
+            return JSON.stringify({ ok: false, error: "Cannot open file - " + String(filePath) });
+        }
+        var content = f.read();
+        f.close();
+        return JSON.stringify({ ok: true, content: content });
+    } catch (e) {
+        return JSON.stringify({ ok: false, error: e.toString() });
     }
 }

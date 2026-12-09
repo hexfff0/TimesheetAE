@@ -1,6 +1,6 @@
 {
-  "version": "3.5.0",
-  "releaseNotes": "Always checks for updates on open; version label in bottom-right, click to check.",
+  "version": "4.0.0",
+  "releaseNotes": "Drag & drop now uses two drop zones: the top 80% imports immediately (syncing the selection first), the bottom 20% opens Preview. The old Preview/Import chooser is gone.",
   "files": [
     { "path": "index.html" },
     { "path": "css/styles.css" },
@@ -12,6 +12,8 @@
     { "path": "js/export-import.js" },
     { "path": "js/move.js" },
     { "path": "js/camera.js" },
+    { "path": "js/file-list.js" },
+    { "path": "js/drop-file.js" },
     { "path": "js/updater.js" },
     { "path": "js/events.js" },
     { "path": "js/main.js" },
